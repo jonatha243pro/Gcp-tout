@@ -6,7 +6,6 @@ if [ "${#SSH_PASSWORD}" -lt 12 ]; then
 fi
 id jonathan >/dev/null 2>&1 || useradd -m -s /bin/false jonathan
 echo "jonathan:$SSH_PASSWORD" | chpasswd
-unset SSH_PASSWORD
 ssh-keygen -A
 mkdir -p /run/sshd
 
