@@ -45,13 +45,42 @@ const server = http.createServer((req, res) => {
         return setTimeout(() => res.end("Acces refuse\n"), 1000);
     }
     const host = String(req.headers.host).replace(/[^a-zA-Z0-9.-]/g, "");
-    const cards = links(host).map(([name, value]) => `<h3>${name}</h3>
-<textarea readonly rows="4" style="width:100%">${escape(value)}</textarea>
-<button onclick="navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copié ✅'">Copier</button>`);
+    const colors = { "SSH": "#22c55e", "SSH payload": "#14b8a6", "TROJAN": "#f97316", "VLESS": "#3b82f6", "VMESS": "#a855f7" };
+    const cards = links(host).map(([name, value]) => `<section style="--c:${colors[name]}">
+<header><b>${name}</b><button>Copier</button></header>
+<textarea readonly rows="3">${escape(value)}</textarea></section>`).join("");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Jonathan VPN</title><body style="font-family:sans-serif;background:#111;color:#eee;padding:12px">
-<h2 style="color:#0f0">JONATHAN VPN</h2>${cards.join("")}`);
+    res.end(`<!doctype html><html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Jonathan VPN</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,sans-serif;color:#e5e7eb;padding:16px;min-height:100vh;
+background:radial-gradient(circle at top,#1e293b,#020617 70%) fixed}
+main{max-width:520px;margin:auto}
+h1{text-align:center;font-size:30px;letter-spacing:2px;margin:12px 0 4px;color:#22c55e}
+.status{text-align:center;font-size:13px;color:#94a3b8;margin-bottom:20px;word-break:break-all}
+.status i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#22c55e;
+box-shadow:0 0 10px #22c55e;margin-right:6px}
+section{background:#0f172acc;border:1px solid #334155;border-left:4px solid var(--c);
+border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 8px 20px #0006}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+header b{color:var(--c);letter-spacing:1px}
+button{background:var(--c);color:#fff;border:0;border-radius:20px;padding:9px 20px;font-weight:700}
+button:active{transform:scale(.94)}
+textarea{width:100%;background:#020617;color:#cbd5e1;border:1px solid #1e293b;border-radius:10px;
+padding:10px;font:12px/1.5 monospace;resize:none;word-break:break-all}
+footer{text-align:center;color:#64748b;font-size:12px;padding:8px}
+</style>
+<main><h1>JONATHAN VPN</h1><p class="status"><i></i>En ligne · ${host}</p>
+${cards}<footer>Serveur GCP · accès privé</footer></main>
+<script>
+document.querySelectorAll("button").forEach(b => b.onclick = async () => {
+    const t = b.closest("section").querySelector("textarea");
+    try { await navigator.clipboard.writeText(t.value); b.textContent = "Copié ✓"; }
+    catch (e) { t.select(); b.textContent = "Sélectionné"; }
+    setTimeout(() => b.textContent = "Copier", 1500);
+});
+</script>`);
 });
 
 // ===== Relais SSH et Xray =====
