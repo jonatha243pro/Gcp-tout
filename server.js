@@ -2,18 +2,54 @@ const http = require("http");
 const net = require("net");
 const fs = require("fs");
 const crypto = require("crypto");
-
 const XRAY = {
     "/JONATHAN_TROJAN": 10001,
     "/JONATHAN_VLESS": 10002,
     "/JONATHAN_VMESS": 10003
 };
 
-// ===== Panel : /panel (utilisateur jonathan) =====
+// ===== Panel : https://HOTE/panel (utilisateur jonathan) =====
 const PASSWORD = process.env.PANEL_PASSWORD || "";
 const hash = s => crypto.createHash("sha256").update(s).digest();
-const allowed = req => crypto.timingSafeEqual(hash(req.headers.authorization || ""),
-    hash("Basic " + Buffer.from("jonathan:" + PASSWORD).toString("base64")));
+const same = (a, b) => crypto.timingSafeEqual(hash(a), hash(b));
+const sign = t => crypto.createHmac("sha256", PASSWORD).update(t).digest("hex");
+
+// connexion gardée 12 heures dans un cookie signé
+function allowed(req) {
+    const [, end, sig] = /(?:^|; )panel=(\d+)\.([a-f0-9]+)/.exec(req.headers.cookie || "") || [];
+    return Boolean(end) && Number(end) > Date.now() && same(sig, sign(end));
+}
+
+function loginPage(error) {
+    return `<!doctype html><html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Connexion</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px;
+background:linear-gradient(135deg,#4f46e5,#0ea5e9)}
+form{width:100%;max-width:360px;background:#fff;border-radius:28px;padding:30px 22px;text-align:center;box-shadow:0 25px 60px #0004}
+.logo{width:72px;height:72px;line-height:72px;margin:auto;border-radius:22px;color:#fff;font-size:36px;font-weight:900;
+background:linear-gradient(135deg,#4f46e5,#0ea5e9)}
+h1{font-size:23px;margin:14px 0 4px;color:#0f172a}
+p{color:#64748b;font-size:14px;margin-bottom:20px}
+.error{color:#dc2626;background:#fee2e2;border-radius:12px;padding:10px;margin-bottom:14px}
+input{width:100%;border:2px solid #e2e8f0;border-radius:14px;padding:14px;font-size:16px;margin-bottom:12px;outline:0}
+input:focus{border-color:#4f46e5}
+button{width:100%;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:800;color:#fff;
+background:linear-gradient(135deg,#4f46e5,#0ea5e9)}
+</style>
+<form method="post" action="/panel">
+<div class="logo">J</div><h1>Jonathan VPN</h1><p>Connecte-toi à ton panel</p>
+${error ? '<p class="error">Identifiant ou mot de passe incorrect</p>' : ""}
+<input name="user" placeholder="Identifiant" autocapitalize="none" autocomplete="username" required>
+<input name="password" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
+<button>Se connecter</button></form>`;
+}
+
+function send(res, status, html) {
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(html);
+}
 
 function links(host) {
     const items = [
@@ -40,49 +76,98 @@ const escape = s => s.replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
 
 const server = http.createServer((req, res) => {
     if (req.url !== "/panel" || PASSWORD.length < 12) return res.end("OK\n");
-    if (!allowed(req)) {
-        res.writeHead(401, { "WWW-Authenticate": 'Basic realm="panel"' });
-        return setTimeout(() => res.end("Acces refuse\n"), 1000);
-    }
     const host = String(req.headers.host).replace(/[^a-zA-Z0-9.-]/g, "");
-    const colors = { "SSH": "#22c55e", "SSH payload": "#14b8a6", "TROJAN": "#f97316", "VLESS": "#3b82f6", "VMESS": "#a855f7" };
-    const cards = links(host).map(([name, value]) => `<section style="--c:${colors[name]}">
-<header><b>${name}</b><button>Copier</button></header>
-<textarea readonly rows="3">${escape(value)}</textarea></section>`).join("");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(`<!doctype html><html lang="fr"><meta charset="utf-8">
+    if (req.method !== "POST")
+        return send(res, 200, allowed(req) ? page(host) : loginPage(false));
+
+    let body = "";
+    req.on("data", part => { body += part; if (body.length > 2000) req.destroy(); });
+    req.on("end", () => {
+        const form = new URLSearchParams(body);
+        const ok = same(form.get("user") || "", "jonathan") & same(form.get("password") || "", PASSWORD);
+        if (!ok) return setTimeout(() => send(res, 401, loginPage(true)), 1500);
+        const end = String(Date.now() + 12 * 3600 * 1000);
+        res.writeHead(303, { Location: "/panel",
+            "Set-Cookie": `panel=${end}.${sign(end)}; Path=/panel; Max-Age=43200; HttpOnly; Secure; SameSite=Strict` });
+        res.end();
+    });
+});
+
+function page(host) {
+    const list = links(host);
+    const find = n => (list.find(x => x[0] === n) || [])[1];
+    const row = (label, value, secret) => `<button class="row" data-v="${escape(value)}">
+<small>${label}</small><span class="${secret ? "secret" : ""}">${escape(value)}</span><i>⧉</i></button>`;
+    const tabs = [];
+    const add = (name, color, rows, value) => tabs.push({ name, color, html: `${rows}
+<button class="main" data-v="${escape(value)}">Copier la configuration</button>
+<details><summary>Voir le lien complet</summary><p>${escape(value)}</p></details>` });
+
+    if (find("SSH"))
+        add("SSH", "#34d399", row("Hôte / SNI", host) + row("Port", "443") + row("Utilisateur", "jonathan") +
+            row("Mot de passe", process.env.SSH_PASSWORD, true) + row("Payload", find("SSH payload")), find("SSH"));
+    for (const i of JSON.parse(fs.readFileSync("/tmp/xray.json")).inbounds) {
+        const name = i.protocol.toUpperCase(), c = i.settings.clients[0];
+        const color = { VLESS: "#60a5fa", VMESS: "#c084fc", TROJAN: "#fb923c" }[name];
+        add(name, color, row("Adresse / Host / SNI", host) + row("Port", "443") +
+            row(c.password ? "Mot de passe" : "UUID", c.password || c.id, true) +
+            row("Path", i.streamSettings.wsSettings.path) + row("Réseau", "ws + TLS"), find(name));
+    }
+    const banner = fs.existsSync("/etc/ssh/banner.txt") ? fs.readFileSync("/etc/ssh/banner.txt", "utf8") : "";
+
+    return `<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Jonathan VPN</title>
 <style>
-*{box-sizing:border-box;margin:0}
-body{font-family:system-ui,sans-serif;color:#e5e7eb;padding:16px;min-height:100vh;
-background:radial-gradient(circle at top,#1e293b,#020617 70%) fixed}
-main{max-width:520px;margin:auto}
-h1{text-align:center;font-size:30px;letter-spacing:2px;margin:12px 0 4px;color:#22c55e}
-.status{text-align:center;font-size:13px;color:#94a3b8;margin-bottom:20px;word-break:break-all}
-.status i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#22c55e;
-box-shadow:0 0 10px #22c55e;margin-right:6px}
-section{background:#0f172acc;border:1px solid #334155;border-left:4px solid var(--c);
-border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 8px 20px #0006}
-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
-header b{color:var(--c);letter-spacing:1px}
-button{background:var(--c);color:#fff;border:0;border-radius:20px;padding:9px 20px;font-weight:700}
-button:active{transform:scale(.94)}
-textarea{width:100%;background:#020617;color:#cbd5e1;border:1px solid #1e293b;border-radius:10px;
-padding:10px;font:12px/1.5 monospace;resize:none;word-break:break-all}
-footer{text-align:center;color:#64748b;font-size:12px;padding:8px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#f1f5f9;color:#0f172a;padding-bottom:30px}
+.top{background:linear-gradient(135deg,#4f46e5,#0ea5e9);color:#fff;text-align:center;padding:30px 16px 62px;border-radius:0 0 32px 32px}
+.logo{width:64px;height:64px;line-height:64px;margin:auto;border-radius:20px;background:#fff;color:#4f46e5;font-size:32px;font-weight:900}
+h1{font-size:24px;margin:12px 0 8px}
+.pill{display:inline-block;background:#ffffff2e;border-radius:20px;padding:6px 14px;font-size:13px}
+.pill:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#4ade80;margin-right:8px}
+main{max-width:520px;margin:-40px auto 0;padding:0 14px}
+.card{background:#fff;border-radius:22px;padding:16px;margin-bottom:14px;box-shadow:0 10px 30px #0f172a1a}
+.msg{background:#0f172a;color:#fff;text-align:center;line-height:1.7}
+.msg p,.msg h2{margin:2px 0}
+nav{display:flex;gap:6px;background:#fff;border-radius:18px;padding:6px;margin-bottom:14px;box-shadow:0 10px 30px #0f172a1a}
+nav button{flex:1;border:0;background:none;border-radius:13px;padding:11px 0;font-weight:700;color:#64748b}
+nav button.on{background:#0f172a;color:var(--c)}
+section{display:none}section.on{display:block}
+.row{display:grid;grid-template-columns:1fr auto;width:100%;text-align:left;border:0;background:none;border-bottom:1px solid #e2e8f0;padding:11px 2px;color:inherit}
+.row small{grid-column:1;color:#64748b;font-size:12px}
+.row span{grid-column:1;font-size:15px;font-weight:600;word-break:break-all}
+.row i{grid-column:2;grid-row:1/3;align-self:center;font-style:normal;color:#94a3b8;font-size:20px;padding-left:10px}
+.secret{filter:blur(6px)}.show .secret{filter:none}
+.main,.eye{width:100%;border:0;border-radius:16px;padding:15px;font-weight:800;font-size:15px;margin-top:14px}
+.main{background:linear-gradient(135deg,#4f46e5,#0ea5e9);color:#fff}
+.eye{background:#e2e8f0;color:#0f172a;margin:0 0 14px}
+details{margin-top:12px;font-size:13px;color:#64748b}details p{margin-top:8px;word-break:break-all;font-family:monospace}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 22px;border-radius:30px;opacity:0;transition:.3s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
 </style>
-<main><h1>JONATHAN VPN</h1><p class="status"><i></i>En ligne · ${host}</p>
-<section style="--c:#eab308;text-align:center">${fs.existsSync("/etc/ssh/banner.txt") ? fs.readFileSync("/etc/ssh/banner.txt", "utf8") : ""}</section>
-${cards}<footer>Serveur GCP · accès privé</footer></main>
+<div class="top"><div class="logo">J</div><h1>Jonathan VPN</h1><span class="pill">En ligne · Serveur GCP</span></div>
+<main>
+<div class="card msg">${banner}</div>
+<nav>${tabs.map((t, n) => `<button style="--c:${t.color}" class="${n ? "" : "on"}">${t.name}</button>`).join("")}</nav>
+<button class="eye">👁 Afficher / masquer les mots de passe</button>
+${tabs.map((t, n) => `<section class="card ${n ? "" : "on"}">${t.html}</section>`).join("")}
+</main><div id="toast">Copié ✓</div>
 <script>
-document.querySelectorAll("button").forEach(b => b.onclick = async () => {
-    const t = b.closest("section").querySelector("textarea");
-    try { await navigator.clipboard.writeText(t.value); b.textContent = "Copié ✓"; }
-    catch (e) { t.select(); b.textContent = "Sélectionné"; }
-    setTimeout(() => b.textContent = "Copier", 1500);
+const all = q => document.querySelectorAll(q);
+all("nav button").forEach((b, n) => b.onclick = () => {
+    all("nav button").forEach(x => x.classList.toggle("on", x === b));
+    all("section").forEach((s, i) => s.classList.toggle("on", i === n));
 });
-</script>`);
+document.querySelector(".eye").onclick = () => document.body.classList.toggle("show");
+all("[data-v]").forEach(b => b.onclick = async () => {
+    const toast = document.getElementById("toast");
+    try { await navigator.clipboard.writeText(b.dataset.v); toast.textContent = "Copié ✓"; }
+    catch (e) { toast.textContent = "Copie impossible"; }
+    toast.classList.add("on");
+    setTimeout(() => toast.classList.remove("on"), 1400);
 });
+</script>`;
+}
 
 // ===== Relais SSH et Xray =====
 server.on("upgrade", (req, socket, head) => {
