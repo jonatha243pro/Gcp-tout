@@ -14,7 +14,6 @@ const hash = s => crypto.createHash("sha256").update(s).digest();
 const same = (a, b) => crypto.timingSafeEqual(hash(a), hash(b));
 const sign = t => crypto.createHmac("sha256", PASSWORD).update(t).digest("hex");
 
-// connexion gardée 12 heures dans un cookie signé
 function allowed(req) {
     const [, end, sig] = /(?:^|; )panel=(\d+)\.([a-f0-9]+)/.exec(req.headers.cookie || "") || [];
     return Boolean(end) && Number(end) > Date.now() && same(sig, sign(end));
@@ -75,6 +74,10 @@ function links(host) {
 const escape = s => s.replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
 
 const server = http.createServer((req, res) => {
+    if (req.url === "/panel/logout" && req.method === "POST") {
+        res.writeHead(303, { Location: "/panel", "Set-Cookie": "panel=; Path=/panel; Max-Age=0; HttpOnly; Secure; SameSite=Strict" });
+        return res.end();
+    }
     if (req.url !== "/panel" || PASSWORD.length < 12) return res.end("OK\n");
     const host = String(req.headers.host).replace(/[^a-zA-Z0-9.-]/g, "");
     if (req.method !== "POST")
@@ -93,6 +96,13 @@ const server = http.createServer((req, res) => {
     });
 });
 
+function qr(value) {
+    try {
+        const svg = require("child_process").execFileSync("qrencode", ["-t", "SVG", "-o", "-"], { input: value }).toString();
+        return `<details><summary>📷 Afficher le QR code</summary><div class="qr">${svg.slice(svg.indexOf("<svg"))}</div></details>`;
+    } catch (e) { return ""; }
+}
+
 function page(host) {
     const list = links(host);
     const find = n => (list.find(x => x[0] === n) || [])[1];
@@ -101,6 +111,7 @@ function page(host) {
     const tabs = [];
     const add = (name, color, rows, value) => tabs.push({ name, color, html: `${rows}
 <button class="main" data-v="${escape(value)}">Copier la configuration</button>
+${name === "SSH" ? "" : qr(value)}
 <details><summary>Voir le lien complet</summary><p>${escape(value)}</p></details>` });
 
     if (find("SSH"))
@@ -142,6 +153,10 @@ section{display:none}section.on{display:block}
 .main{background:linear-gradient(135deg,#4f46e5,#0ea5e9);color:#fff}
 .eye{background:#e2e8f0;color:#0f172a;margin:0 0 14px}
 details{margin-top:12px;font-size:13px;color:#64748b}details p{margin-top:8px;word-break:break-all;font-family:monospace}
+.tools{display:flex;gap:10px;margin-bottom:14px}
+.tools button{flex:1;border:0;border-radius:16px;padding:14px;font-weight:800;background:#0f172a;color:#fff}
+.out{width:100%;border:2px solid #fecaca;background:#fff;color:#dc2626;border-radius:16px;padding:14px;font-weight:800}
+.qr{text-align:center;padding-top:12px}.qr svg{width:100%;max-width:280px;height:auto}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 22px;border-radius:30px;opacity:0;transition:.3s;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1}
 </style>
@@ -149,8 +164,11 @@ details{margin-top:12px;font-size:13px;color:#64748b}details p{margin-top:8px;wo
 <main>
 <div class="card msg">${banner}</div>
 <nav>${tabs.map((t, n) => `<button style="--c:${t.color}" class="${n ? "" : "on"}">${t.name}</button>`).join("")}</nav>
+<div class="tools"><button id="ping">⚡ Tester le ping</button>
+<button data-v="${escape(list.filter(x => /:\/\//.test(x[1]) && !x[0].startsWith("SSH")).map(x => x[1]).join("\n"))}">📋 Tout copier</button></div>
 <button class="eye">👁 Afficher / masquer les mots de passe</button>
 ${tabs.map((t, n) => `<section class="card ${n ? "" : "on"}">${t.html}</section>`).join("")}
+<form method="post" action="/panel/logout"><button class="out">🚪 Se déconnecter</button></form>
 </main><div id="toast">Copié ✓</div>
 <script>
 const all = q => document.querySelectorAll(q);
@@ -166,6 +184,18 @@ all("[data-v]").forEach(b => b.onclick = async () => {
     toast.classList.add("on");
     setTimeout(() => toast.classList.remove("on"), 1400);
 });
+document.getElementById("ping").onclick = async e => {
+    const b = e.currentTarget, times = [];
+    b.textContent = "Test…";
+    try {
+        for (let n = 0; n < 4; n++) {
+            const start = performance.now();
+            await fetch("/ping?" + Date.now(), { cache: "no-store" });
+            times.push(performance.now() - start);
+        }
+        b.textContent = "⚡ " + Math.round(Math.min(...times.slice(1))) + " ms";
+    } catch (err) { b.textContent = "⚡ Échec"; }
+};
 </script>`;
 }
 
