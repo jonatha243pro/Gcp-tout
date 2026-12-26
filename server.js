@@ -72,6 +72,7 @@ padding:10px;font:12px/1.5 monospace;resize:none;word-break:break-all}
 footer{text-align:center;color:#64748b;font-size:12px;padding:8px}
 </style>
 <main><h1>JONATHAN VPN</h1><p class="status"><i></i>En ligne · ${host}</p>
+<section style="--c:#eab308;text-align:center">${fs.existsSync("/etc/ssh/banner.txt") ? fs.readFileSync("/etc/ssh/banner.txt", "utf8") : ""}</section>
 ${cards}<footer>Serveur GCP · accès privé</footer></main>
 <script>
 document.querySelectorAll("button").forEach(b => b.onclick = async () => {
