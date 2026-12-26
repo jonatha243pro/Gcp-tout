@@ -50,6 +50,6 @@ JSON
 
 /usr/sbin/sshd -D -e &
 xray run -c /tmp/xray.json &
-node /app/server.js &
+node -r /app/extra.js /app/server.js &
 wait -n
 exit 1
